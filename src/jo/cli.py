@@ -1,0 +1,64 @@
+"""Command line interface for batch face mosaicing."""
+from __future__ import annotations
+
+import argparse
+import sys
+import tomllib
+from pathlib import Path
+
+from .runner import Settings, batch
+
+_KEYS = {"model", "blocks", "codec", "workers", "x264_threads", "detect_every"}
+
+
+def load_settings(path: Path | None = None) -> Settings:
+    path = Path(path) if path else None
+    values = {}
+    if path is not None:
+        try:
+            values = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ValueError(f"could not read config: {path}") from exc
+        unknown = set(values) - _KEYS
+        if unknown:
+            raise ValueError(f"unknown config keys: {sorted(unknown)}")
+    root = Path(__file__).resolve().parents[2]
+    model = Path(values.get("model", "work/models/scrfd_500m.onnx"))
+    if not model.is_absolute():
+        model = (path.parent if path else root) / model
+    blocks = values.get("blocks", 8)
+    codec = values.get("codec", "libx264")
+    workers = values.get("workers", 3)
+    threads = values.get("x264_threads", 4)
+    every = values.get("detect_every", 1)
+    if isinstance(every, bool) or not isinstance(every, int) or not 1 <= every <= 4:
+        raise ValueError("detect_every must be an integer from 1 to 4")
+    if isinstance(blocks, bool) or not isinstance(blocks, int) or not 2 <= blocks <= 8:
+        raise ValueError("blocks must be an integer from 2 to 8")
+    if codec not in {"libx264", "h264_nvenc"}:
+        raise ValueError("codec must be libx264 or h264_nvenc")
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in (workers, threads)):
+        raise ValueError("workers and x264_threads must be positive integers")
+    return Settings(model=model.resolve(), blocks=blocks, codec=codec, workers=workers, x264_threads=threads, detect_every=every)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="jo")
+    commands = parser.add_subparsers(dest="command", required=True)
+    blur = commands.add_parser("blur")
+    blur.add_argument("input", type=Path)
+    blur.add_argument("output", type=Path)
+    blur.add_argument("--config", type=Path, default=None)
+    blur.add_argument("--redetect", action="store_true")
+    args = parser.parse_args(argv)
+    import onnxruntime
+
+    if hasattr(onnxruntime, "disable_telemetry_events"):
+        onnxruntime.disable_telemetry_events()
+    onnxruntime.set_default_logger_severity(3)  # the model warns about output shapes on every crop
+    try:
+        settings = load_settings(args.config)
+        return batch(args.input, args.output, settings=settings, redetect=args.redetect)
+    except (OSError, ValueError, FileNotFoundError) as exc:
+        parser.error(str(exc))
+    return 2

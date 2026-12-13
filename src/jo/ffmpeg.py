@@ -1,0 +1,42 @@
+"""Locate the FFmpeg tools and classify video timing metadata."""
+
+import os
+import shutil
+from fractions import Fraction
+from pathlib import Path
+from typing import Mapping, Sequence
+
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def resolve_tool(name: str) -> str:
+    """Resolve a tool from its explicit override, PATH, or the bundled test tools."""
+    override = os.environ.get(f"JO_{name.upper()}")
+    if override:
+        candidate = Path(override)
+        if candidate.is_file():
+            return str(candidate)
+        raise FileNotFoundError(f"{name} override does not exist: {override}")
+    found = shutil.which(name)
+    if found:
+        return found
+    bundled = _ROOT / "work" / "bin" / f"{name}.exe"
+    if bundled.is_file():
+        return str(bundled)
+    raise FileNotFoundError(f"could not find {name} on PATH or in {bundled.parent}")
+
+
+def is_vfr(stream: Mapping[str, object], pts: Sequence[float] = ()) -> bool:
+    """Return true when stream rates or observed frame PTS intervals are variable."""
+    avg = str(stream.get("avg_frame_rate", "0/0"))
+    rate = str(stream.get("r_frame_rate", "0/0"))
+    try:
+        if Fraction(avg) != Fraction(rate):
+            return True
+    except (ValueError, ZeroDivisionError):
+        return True
+    deltas = [round(b - a, 6) for a, b in zip(pts, pts[1:]) if b >= a]
+    if len(deltas) < 2:
+        return False
+    return max(deltas) - min(deltas) > 1e-4
