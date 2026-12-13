@@ -5,6 +5,9 @@ $ErrorActionPreference = 'Continue'  # PyInstaller logs to stderr; the exit code
 $root = Split-Path $PSScriptRoot
 if (-not $Python) { $Python = "$root\.venv\Scripts\python.exe" }
 $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+# A conda Python keeps Tcl/Tk and friends in Library\bin, which PyInstaller only finds through PATH.
+$base = & $Python -c "import sys; print(sys.base_prefix)"
+if (Test-Path "$base\Library\bin") { $env:PATH = "$base\Library\bin;$env:PATH" }
 & $Python -m PyInstaller --noconfirm --clean --onedir --windowed --name faceDetection `
     --collect-all onnxruntime --paths "$root\src" `
     --distpath "$OutDir\dist" --workpath "$OutDir\build" --specpath $OutDir "$root\packaging\entry.py"
