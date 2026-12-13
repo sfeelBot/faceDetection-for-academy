@@ -10,6 +10,7 @@ $base = & $Python -c "import sys; print(sys.base_prefix)"
 if (Test-Path "$base\Library\bin") { $env:PATH = "$base\Library\bin;$env:PATH" }
 & $Python -m PyInstaller --noconfirm --clean --onedir --windowed --name faceDetection `
     --collect-all onnxruntime --paths "$root\src" `
+    --icon "$root\src\jo\icon.ico" --add-data "$root\src\jo\icon.ico;jo" `
     --distpath "$OutDir\dist" --workpath "$OutDir\build" --specpath $OutDir "$root\packaging\entry.py"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 New-Item -ItemType Directory -Force "$OutDir\dist\faceDetection\models" | Out-Null

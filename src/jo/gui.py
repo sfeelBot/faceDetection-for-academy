@@ -170,6 +170,7 @@ class App:
         self.frame, self.selected, self.syncing = 0, None, False
 
         root.title("faceDetection")
+        root.iconbitmap(default=str(Path(__file__).with_name("icon.ico")))
         root.geometry("1280x800")
         root.minsize(1100, 700)
         root.configure(bg=WINDOW)

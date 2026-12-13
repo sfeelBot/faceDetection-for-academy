@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jo"
-version = "0.1.2"
+version = "0.1.3"
 requires-python = ">=3.13"
 dependencies = [
     "numpy==2.2.6",
