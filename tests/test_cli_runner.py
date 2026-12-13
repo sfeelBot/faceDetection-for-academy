@@ -353,3 +353,13 @@ def test_render_segments_of_other_boxes_are_never_reused(tmp_path, monkeypatch):
                                                    "add": [{"from": 0, "to": 0, "box": [2, 2, 6, 6]}], "remove": [],
                                                    "approved": False}), encoding="utf-8")
     assert render() != first
+
+
+def test_packaged_program_uses_the_ffmpeg_beside_it(tmp_path, monkeypatch):
+    from jo.ffmpeg import resolve_tool
+
+    (tmp_path / "ffmpeg.exe").write_bytes(b"")
+    monkeypatch.delenv("JO_FFMPEG", raising=False)
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.executable", str(tmp_path / "faceDetection.exe"))
+    assert resolve_tool("ffmpeg") == str(tmp_path / "ffmpeg.exe")

@@ -2,13 +2,38 @@
 
 강의 영상의 얼굴 영역을 자동으로 모자이크하는 도구입니다. 입력 영상은 읽기만 하며, 결과는 지정한 출력 폴더에 씁니다.
 
-## 내려받기
+**[사용설명서 내려받기](https://github.com/sfeelBot/faceDetection-for-academy/releases/latest/download/faceDetection-manual.html)** — 화면 사진이 있는 HTML 파일 하나입니다. 받아서 브라우저로 엽니다.
 
-Windows 64비트용 실행 파일: https://github.com/sfeelBot/faceDetection-for-academy/releases/latest
+![검수 화면](docs/images/review.png)
 
-1. ZIP 을 풀고 `faceDetection.exe` 를 실행합니다. 서명하지 않은 파일이라 SmartScreen 경고가 뜰 수 있습니다.
-2. FFmpeg 를 설치합니다: `winget install Gyan.FFmpeg`
-3. SCRFD 500m ONNX 모델을 직접 받아 `models\scrfd_500m.onnx` 에 둡니다. [buffalo_sc.zip](https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip) 안의 `det_500m.onnx` 를 `scrfd_500m.onnx` 로 이름을 바꾸면 됩니다(SHA-256 `5e4447f50245bbd7966bd6c0fa52938c61474a04ec7def48753668a9d8b4ea3a`). 모델은 배포하지 않으며 비상업 용도로만 쓸 수 있습니다.
+## 내려받기와 처음 설정
+
+Windows 64비트용: https://github.com/sfeelBot/faceDetection-for-academy/releases/latest
+
+FFmpeg 는 ZIP 에 들어 있습니다. **얼굴 검출 모델 파일 하나만** 직접 받아 넣으면 됩니다.
+
+1. 배포 페이지에서 `faceDetection-for-academy-…-win-x64.zip` 을 받아 압축을 풉니다.
+2. 모델을 받습니다: [buffalo_sc.zip](https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip) (InsightFace 공식 배포, 약 15MB). 압축을 풀고 `det_500m.onnx` 를 `scrfd_500m.onnx` 로 이름을 바꿉니다.
+3. 프로그램 폴더의 `models` 폴더에 넣습니다.
+
+   ```text
+   faceDetection\
+   ├─ faceDetection.exe
+   ├─ ffmpeg.exe
+   ├─ ffprobe.exe
+   └─ models\
+       └─ scrfd_500m.onnx   ← 여기
+   ```
+
+4. `faceDetection.exe` 를 실행합니다. 서명하지 않은 파일이라 SmartScreen 경고가 뜰 수 있습니다(`추가 정보` → `실행`).
+
+파일이 맞는지는 `Get-FileHash models\scrfd_500m.onnx` 결과가 `5E4447F50245BBD7966BD6C0FA52938C61474A04EC7DEF48753668A9D8B4EA3A` 인지로 확인합니다. 모델은 배포처 조건상 비상업 연구용이며 이 저장소와 ZIP 에 넣지 않습니다.
+
+![작업 목록](docs/images/jobs.png)
+
+## 모자이크와 블러
+
+![원본, 모자이크, 블러](docs/images/styles.png)
 
 ## 동작 원리
 
@@ -76,7 +101,7 @@ detect_every = 1    # 1~4. 2 이상이면 N프레임마다 검출(아래 주의)
 - 상자를 고치면 `다시 렌더`한 뒤에 `승인`할 수 있습니다. 모든 구간을 확인해야 `승인`이 켜집니다.
 - **설정**: `가리는 방식`에서 모자이크(기본)나 블러를 고릅니다. 병렬 처리 개수는 자동이며 화면에 표시만 합니다. 설정은 `%APPDATA%\faceDetection\jo.toml`에 저장합니다. 마지막에 고른 폴더는 같은 곳의 `gui.json`에 저장합니다.
 
-실행 파일은 `requirements-build.txt`를 설치한 뒤 `packaging\build.ps1 -OutDir <폴더>`로 만듭니다. 모델 파일은 포함되지 않으므로 `faceDetection.exe` 옆의 `models\scrfd_500m.onnx`에 직접 둡니다. FFmpeg도 따로 설치해야 합니다.
+실행 파일은 `requirements-build.txt`를 설치한 뒤 `packaging\build.ps1 -OutDir <폴더>`로 만듭니다. 모델 파일은 포함되지 않으므로 `faceDetection.exe` 옆의 `models\scrfd_500m.onnx`에 직접 둡니다. `-FFmpeg <FFmpeg 빌드 폴더>` 를 주면 `ffmpeg.exe`, `ffprobe.exe` 를 함께 넣습니다.
 
 ## 검수와 승인
 

@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 from fractions import Fraction
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -18,6 +19,10 @@ def resolve_tool(name: str) -> str:
         if candidate.is_file():
             return str(candidate)
         raise FileNotFoundError(f"{name} override does not exist: {override}")
+    if getattr(sys, "frozen", False):  # the download carries its own copy, preferred over PATH
+        beside = Path(sys.executable).parent / f"{name}.exe"
+        if beside.is_file():
+            return str(beside)
     found = shutil.which(name)
     if found:
         return found
