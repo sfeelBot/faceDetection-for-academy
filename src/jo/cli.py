@@ -22,10 +22,13 @@ def load_settings(path: Path | None = None) -> Settings:
         unknown = set(values) - _KEYS
         if unknown:
             raise ValueError(f"unknown config keys: {sorted(unknown)}")
-    root = Path(__file__).resolve().parents[2]
-    model = Path(values.get("model", "work/models/scrfd_500m.onnx"))
+    if getattr(sys, "frozen", False):  # the exe folder; the model sits in models/ beside it
+        root, fallback = Path(sys.executable).parent, "models/scrfd_500m.onnx"
+    else:
+        root, fallback = Path(__file__).resolve().parents[2], "work/models/scrfd_500m.onnx"
+    model = Path(values.get("model", fallback))
     if not model.is_absolute():
-        model = (path.parent if path else root) / model
+        model = (path.parent if "model" in values else root) / model  # the default is not config-relative
     blocks = values.get("blocks", 8)
     codec = values.get("codec", "libx264")
     workers = values.get("workers", 3)

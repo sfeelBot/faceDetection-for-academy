@@ -46,6 +46,8 @@ def job_name(path: Path) -> str:
 def _manifest(source: Path, settings: Settings) -> dict:
     root = Path(__file__).resolve().parents[2]
     files = sorted((root / "src" / "jo").glob("*.py"))
+    if getattr(sys, "frozen", False):  # no source files: the exe carries the code
+        root, files = Path(sys.executable).parent, [Path(sys.executable)]
     return {
         "input": {"path": str(source.resolve()), "size": source.stat().st_size, "mtime_ns": source.stat().st_mtime_ns, "sha256": sha256(source)},
         "model": {"path": str(settings.model.resolve()), "sha256": sha256(settings.model) if settings.model.is_file() else None},
@@ -158,6 +160,7 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
         faces_sha = sha256(faces_path)
         manual = _manual(manual_path, input_sha, faces_sha)
         manual_sha = corrections_sha(manual)
+        approved = manual.get("approved") is True
         can_reuse = output_is_reusable(source, output, faces_path, meta_path, settings, redetect)
         render_matches = can_reuse and old.get("rendered_corrections_sha256") == manual_sha
         # The report and status describe the corrected boxes, whether or not a render is needed.
@@ -168,6 +171,10 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
             boxes = smooth_boxes(corrected); by_frame = {f: tuple(v) for f, v in boxes.items()}
             def process(index, frame):
                 return apply_mosaic(frame, by_frame.get(index, ()), max_grid=settings.blocks)
+            # Close the release gate before the output can change, so a killed run cannot leave it open.
+            _status(out_dir, source.name, status="rendering", releasable=False, reasons=[])
+            if approved:  # an approval belongs to the output that existed when it was given
+                _write_json_atomic(manual_path, {**manual, "approved": False})
             run_pipeline(source, output, process_frame=process, count=frame_count, encoder=settings.codec,
                          x264_threads=settings.x264_threads, work_dir=job / "render", timeout=600)
             log.append({"stage": "render", "status": "ok"})
@@ -182,7 +189,6 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
                               score=settings.review_score, ignore_edge=settings.review_ignore_edge)
         write_report(out_dir / f"{stem}.report.html", output, spans,
                      {"frames": frame_count, "boxes": sum(map(len, corrected.values())), "input_sha256": input_sha, "faces_sha256": faces_sha}, corrected)
-        approved = manual.get("approved") is True
         reasons = []
         if approved and manual.get("input_sha256") != input_sha: reasons.append("input_sha256_mismatch")
         if approved and manual.get("faces_sha256") != faces_sha: reasons.append("faces_sha256_mismatch")
@@ -190,6 +196,8 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
         if approved and not rendered_ok:
             reasons.append("corrections_not_rendered")
         releasable = approved and not reasons
+        if not any(payload.values()):
+            reasons.append("no_detections")  # a note for the person, not a block
         added, removed = _manual_counts(manual)
         _status(out_dir, source.name, status="reviewed" if releasable else ("review_required" if spans else "no_suspects"),
                 releasable=releasable, frames=frame_count, rejected=len(rejected), spans=len(spans),

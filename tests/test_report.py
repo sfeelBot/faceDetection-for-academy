@@ -105,6 +105,10 @@ def test_approval_needs_matching_hashes_and_a_prior_render_and_reuse_skips_detec
     path.write_text(json.dumps(manual), encoding="utf-8")
     assert run_one(source, out_dir=out, work_dir=tmp_path / "work", settings=Settings(model=model)) == 0  # corrections were never rendered before this approval
     assert status()["releasable"] is False and status()["videos"]["v.mp4"]["reasons"] == ["corrections_not_rendered"]
+    assert json.loads(path.read_text(encoding="utf-8"))["approved"] is False, "the render revoked the approval"
+    assert run_one(source, out_dir=out, work_dir=tmp_path / "work", settings=Settings(model=model)) == 0
+    assert status()["releasable"] is False
+    path.write_text(json.dumps(manual), encoding="utf-8")  # approve the output that now exists
     assert run_one(source, out_dir=out, work_dir=tmp_path / "work", settings=Settings(model=model)) == 0
     assert status()["releasable"] is True
     for key in ("input_sha256", "faces_sha256"):

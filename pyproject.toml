@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.scripts]
-jo = "jo.cli:main"
+jo = "jo.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

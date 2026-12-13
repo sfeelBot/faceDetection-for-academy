@@ -143,6 +143,10 @@ def test_reuse_rules_skip_rerender_and_redo(tmp_path, monkeypatch):
     assert json.loads((out / "STATUS.json").read_text(encoding="utf-8"))["releasable"] is True
 
     assert run(blocks=4, detect_every=2) == (1, 1), "a detection setting invalidates saved faces"
+    assert json.loads((out / "clip.manual.json").read_text(encoding="utf-8"))["approved"] is False, "a render revokes approval"
+    assert json.loads((out / "STATUS.json").read_text(encoding="utf-8"))["releasable"] is False
+    assert run(blocks=4, detect_every=2) == (0, 0)
+    assert json.loads((out / "STATUS.json").read_text(encoding="utf-8"))["releasable"] is False
 
     # Killed after rendering but before meta is written: the next run must not skip.
     (out / "clip.meta.json").unlink()
@@ -222,3 +226,42 @@ def test_review_criteria_come_from_the_config(tmp_path):
     config.write_text("review_score = 2\n", encoding="utf-8")
     with pytest.raises(ValueError, match="review_score"):
         load_settings(config)
+
+
+def test_release_gate_is_closed_before_rendering_and_zero_detections_are_named(tmp_path, monkeypatch):
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"input")
+    out, model = tmp_path / "out", tmp_path / "model.onnx"
+    model.write_bytes(b"model")
+    settings = Settings(model=model)
+    seen, fail = [], []
+    read = lambda name: json.loads((out / name).read_text(encoding="utf-8"))
+
+    def render(*args, **kwargs):
+        if (out / "clip.manual.json").is_file():
+            seen.append((read("STATUS.json")["releasable"], read("STATUS.json")["videos"]["clip.mp4"]["releasable"],
+                         read("clip.manual.json")["approved"]))
+        if fail:
+            raise RuntimeError("render died")
+        args[1].write_bytes(b"output")
+
+    monkeypatch.setattr("jo.runner._probe", lambda *a, **k: ({"width": 16, "height": 16, "avg_frame_rate": "1/1"}, {}))
+    monkeypatch.setattr("jo.runner.detect_video", lambda *a, **k: {0: []})
+    monkeypatch.setattr("jo.runner.build_faces", lambda *a, **k: ({0: []}, []))
+    monkeypatch.setattr("jo.runner.run_pipeline", render)
+    monkeypatch.setattr("jo.runner.write_report", lambda *a, **k: None)
+    run = lambda: run_one(source, out_dir=out, work_dir=out / ".jo-work", settings=settings)
+
+    assert run() == 0
+    assert read("STATUS.json")["videos"]["clip.mp4"]["reasons"] == ["no_detections"]
+    meta = read("clip.meta.json")
+    manual = {"input_sha256": meta["input_sha256"], "faces_sha256": meta["faces_sha256"], "add": [], "remove": [], "approved": True}
+    (out / "clip.manual.json").write_text(json.dumps(manual), encoding="utf-8")
+    assert run() == 0
+    assert read("STATUS.json")["releasable"] is True, "naming zero detections must not block an approved video"
+
+    (out / "clip.mp4").unlink()
+    fail.append(True)
+    assert run() == 1
+    assert seen == [(False, False, False)], "gate and approval are closed before the output can change"
+    assert read("clip.manual.json")["approved"] is False

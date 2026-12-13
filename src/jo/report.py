@@ -83,7 +83,7 @@ def apply_corrections(faces: Mapping, manual: Mapping, frame_count: int, width: 
         for frame in range(item["from"], item["to"] + 1):
             cleaned[frame] = [face for face in cleaned.get(frame, []) if iou(_as_box(face["box"]), target) < .5]
     # Reuse the established manual path, including its validation and provenance fields.
-    return build_frame_boxes(cleaned, add, frame_count=frame_count, width=width, height=height)
+    return build_frame_boxes(cleaned or {0: []}, add, frame_count=frame_count, width=width, height=height)
 
 
 def _merge(events: list[dict]) -> list[dict]:

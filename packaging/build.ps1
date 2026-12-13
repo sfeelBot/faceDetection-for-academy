@@ -1,0 +1,12 @@
+# Builds dist\faceDetection\faceDetection.exe (PyInstaller onedir). The model and FFmpeg are not bundled.
+# Usage: packaging\build.ps1 -OutDir <folder>   (after: pip install -r requirements-build.txt)
+param([Parameter(Mandatory)][string]$OutDir, [string]$Python)
+$ErrorActionPreference = 'Continue'  # PyInstaller logs to stderr; the exit code decides
+$root = Split-Path $PSScriptRoot
+if (-not $Python) { $Python = "$root\.venv\Scripts\python.exe" }
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+& $Python -m PyInstaller --noconfirm --clean --onedir --windowed --name faceDetection `
+    --collect-all onnxruntime --paths "$root\src" `
+    --distpath "$OutDir\dist" --workpath "$OutDir\build" --specpath $OutDir "$root\packaging\entry.py"
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+New-Item -ItemType Directory -Force "$OutDir\dist\faceDetection\models" | Out-Null
