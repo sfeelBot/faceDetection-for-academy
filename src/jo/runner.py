@@ -29,6 +29,15 @@ class Settings:
     detect_every: int = 1
     review_score: float = .5
     review_ignore_edge: bool = True
+    style: str = "mosaic"
+
+
+def render_spec(settings: Settings) -> dict:
+    """What decides the output's pixels. The default style is left out so older outputs stay reusable."""
+    spec = {"blocks": settings.blocks, "codec": settings.codec}
+    if settings.style != "mosaic":
+        spec["style"] = settings.style
+    return spec
 
 
 def sha256(path: Path) -> str:
@@ -53,7 +62,7 @@ def _manifest(source: Path, settings: Settings) -> dict:
         "model": {"path": str(settings.model.resolve()), "sha256": sha256(settings.model) if settings.model.is_file() else None},
         "source": {str(path.relative_to(root)): sha256(path) for path in files},
         "parameters": {"workers": settings.workers, "x264_threads": settings.x264_threads,
-                       "blocks": settings.blocks, "codec": settings.codec, "chunk_frames": 1800,
+                       **render_spec(settings), "chunk_frames": 1800,
                        "long_side": 1280, "confidence": .05, "detect_every": settings.detect_every},
     }
 
@@ -112,7 +121,7 @@ def output_is_reusable(source: Path, output: Path, faces: Path, meta_path: Path,
     if redetect or not (output.is_file() and faces.is_file() and meta_path.is_file()):
         return False
     meta = _load_json(meta_path)
-    if meta.get("render") != {"blocks": settings.blocks, "codec": settings.codec}:
+    if meta.get("render") != render_spec(settings):
         return False
     if meta.get("input_sha256") != sha256(source) or meta.get("faces_sha256") != sha256(faces):
         return False
@@ -169,20 +178,26 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
             log.append({"stage": "render", "status": "skipped"})
         else:
             boxes = smooth_boxes(corrected); by_frame = {f: tuple(v) for f, v in boxes.items()}
+            # Finished segments are only good for these very boxes drawn this very way.
+            render_key = hashlib.sha256(json.dumps([faces_sha, manual_sha, render_spec(settings)],
+                                                   sort_keys=True).encode()).hexdigest()[:16]
+            for stale in job.glob("render-*"):  # left by a stopped run of other boxes; never reusable
+                if stale.name != f"render-{render_key}":
+                    shutil.rmtree(stale, ignore_errors=True)
             def process(index, frame):
-                return apply_mosaic(frame, by_frame.get(index, ()), max_grid=settings.blocks)
+                return apply_mosaic(frame, by_frame.get(index, ()), max_grid=settings.blocks, style=settings.style)
             # Close the release gate before the output can change, so a killed run cannot leave it open.
             _status(out_dir, source.name, status="rendering", releasable=False, reasons=[])
             if approved:  # an approval belongs to the output that existed when it was given
                 _write_json_atomic(manual_path, {**manual, "approved": False})
             run_pipeline(source, output, process_frame=process, count=frame_count, encoder=settings.codec,
-                         x264_threads=settings.x264_threads, work_dir=job / "render", timeout=600)
+                         x264_threads=settings.x264_threads, work_dir=job / f"render-{render_key}", timeout=600)
             log.append({"stage": "render", "status": "ok"})
         current_meta = {"detection": detection, "input_sha256": input_sha, "faces_sha256": faces_sha,
                         "output_sha256": sha256(output), "frames": frame_count, "width": width, "height": height,
                         "fps": float(Fraction(str(video.get("avg_frame_rate", "1/1")))), "rejected": rejected,
                         "rendered_corrections_sha256": manual_sha, "scene_breaks": scene_breaks,
-                        "render": {"blocks": settings.blocks, "codec": settings.codec}}
+                        "render": render_spec(settings)}
         _write_json_atomic(meta_path, current_meta)
         fps = current_meta["fps"]
         spans = suspect_spans(corrected, frame_count, fps, scene_breaks, width=width, height=height,

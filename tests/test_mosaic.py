@@ -1,3 +1,4 @@
+import importlib.util
 import json
 from pathlib import Path
 
@@ -87,7 +88,8 @@ def test_empty_faces_is_rejected(tmp_path):
         load_boxes(path, frame_count=1, width=100, height=100)
 
 
-def test_nested_small_box_does_not_reveal_finer_detail():
+@pytest.mark.parametrize("style", ["mosaic", "blur"])
+def test_nested_small_box_does_not_reveal_finer_detail(style):
     rng = np.random.default_rng(0)
     frame = rng.integers(0, 255, (200, 200, 3), dtype=np.uint8)
     # Big box covers 4..196 after expansion: 8 blocks of 24px. Scramble inside one block, same mean.
@@ -95,5 +97,21 @@ def test_nested_small_box_does_not_reveal_finer_detail():
     scrambled[100:124, 100:124] = frame[100:124, 100:124][::-1, ::-1]
     boxes = [_box(36, 36, 164, 164), _box(104, 104, 116, 116, track_id=2)]
 
-    assert np.array_equal(apply_mosaic(frame, boxes), apply_mosaic(scrambled, boxes))
-    assert np.array_equal(apply_mosaic(frame, boxes[::-1]), apply_mosaic(scrambled, boxes[::-1]))
+    for order in (boxes, boxes[::-1]):
+        assert np.array_equal(apply_mosaic(frame, order, style=style), apply_mosaic(scrambled, order, style=style))
+
+
+
+def test_blur_is_smooth_differs_from_mosaic_and_keeps_the_same_region():
+    frame = np.random.default_rng(1).integers(0, 255, (96, 96, 3), np.uint8)
+    boxes = [_box(32, 32, 64, 64)]  # covers 24..72 once expanded
+    mosaic, blur = apply_mosaic(frame, boxes), apply_mosaic(frame, boxes, style="blur")
+    assert np.array_equal(apply_mosaic(frame, boxes, style="mosaic"), mosaic)
+    assert not np.array_equal(blur, mosaic)
+    step = lambda image: np.abs(np.diff(image[32:64, 32:64].astype(int), axis=1)).max()
+    assert step(blur) < step(mosaic) / 2, "no block edges"
+    assert np.array_equal(blur[:2], frame[:2]) and np.array_equal(blur[:, -2:], frame[:, -2:])
+    spread = lambda grid: apply_mosaic(frame, boxes, max_grid=grid, style="blur")[32:64, 32:64].std()
+    assert spread(2) < spread(8), "fewer blocks hide more"
+    with pytest.raises(ValueError, match="style"):
+        apply_mosaic(frame, boxes, style="smear")

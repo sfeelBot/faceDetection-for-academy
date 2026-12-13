@@ -120,15 +120,27 @@ def smooth_boxes(frames: Mapping[int, list[dict]], *, radius: int = 3) -> dict[i
     return result
 
 
-def _pixelated(image: np.ndarray, x1: int, y1: int, x2: int, y2: int, max_grid: int) -> np.ndarray:
+STYLES = ("mosaic", "blur")
+
+
+def _obscured(image: np.ndarray, x1: int, y1: int, x2: int, y2: int, max_grid: int, style: str) -> np.ndarray:
+    """The region reduced to at most `max_grid` cells a side; blur only changes how those cells are drawn."""
     crop = image[y1:y2, x1:x2]
     long_side = max(crop.shape[:2])
     scale = min(1.0, max_grid / long_side)
     small = cv2.resize(crop, (max(1, round(crop.shape[1] * scale)), max(1, round(crop.shape[0] * scale))), interpolation=cv2.INTER_AREA)
-    return cv2.resize(small, (crop.shape[1], crop.shape[0]), interpolation=cv2.INTER_NEAREST)
+    size = (crop.shape[1], crop.shape[0])
+    if style == "mosaic":
+        return cv2.resize(small, size, interpolation=cv2.INTER_NEAREST)
+    # Built from the cells alone, never from the original pixels, so it hides as much as the mosaic.
+    # Blurred at 8 pixels a cell (sigma half a cell), so the cost does not grow with the size of the face.
+    soft = cv2.resize(small, (small.shape[1] * 8, small.shape[0] * 8), interpolation=cv2.INTER_LINEAR)
+    return cv2.resize(cv2.GaussianBlur(soft, (0, 0), 4), size, interpolation=cv2.INTER_LINEAR)
 
 
-def apply_mosaic(frame: np.ndarray, boxes: Iterable[Mapping], *, max_grid: int = 8) -> np.ndarray:
+def apply_mosaic(frame: np.ndarray, boxes: Iterable[Mapping], *, max_grid: int = 8, style: str = "mosaic") -> np.ndarray:
+    if style not in STYLES:
+        raise ValueError("style must be mosaic or blur")
     if frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be a uint8 BGR image")
     output = frame.copy()
@@ -142,7 +154,7 @@ def apply_mosaic(frame: np.ndarray, boxes: Iterable[Mapping], *, max_grid: int =
         rx1, ry1, rx2, ry2 = max(0, int(np.floor(ex1))), max(0, int(np.floor(ey1))), min(width, int(np.ceil(ex2))), min(height, int(np.ceil(ey2)))
         if rx1 >= rx2 or ry1 >= ry2:
             continue
-        mosaic = _pixelated(frame, rx1, ry1, rx2, ry2, max_grid)
+        mosaic = _obscured(frame, rx1, ry1, rx2, ry2, max_grid, style)
         yy, xx = np.ogrid[ry1:ry2, rx1:rx2]
         cx, cy = (ex1 + ex2) / 2, (ey1 + ey2) / 2
         radius_x, radius_y = (ex2 - ex1) / 2, (ey2 - ey1) / 2

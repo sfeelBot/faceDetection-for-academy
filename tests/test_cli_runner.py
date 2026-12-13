@@ -7,7 +7,8 @@ from jo.cli import load_settings
 from jo.runner import Settings, batch, output_is_reusable, run_one
 
 
-def test_settings_defaults_and_validation(tmp_path):
+def test_settings_defaults_and_validation(tmp_path, monkeypatch):
+    monkeypatch.setattr("os.cpu_count", lambda: 12)
     config = tmp_path / "jo.toml"
     config.write_text("", encoding="utf-8")
     settings = load_settings(config)
@@ -15,6 +16,7 @@ def test_settings_defaults_and_validation(tmp_path):
     assert settings.codec == "libx264"
     assert settings.workers == 3
     assert settings.x264_threads == 4
+    assert settings.style == "mosaic"
     with pytest.raises(ValueError, match="unknown"):
         (tmp_path / "bad.toml").write_text("wat = 1", encoding="utf-8")
         load_settings(tmp_path / "bad.toml")
@@ -265,3 +267,89 @@ def test_release_gate_is_closed_before_rendering_and_zero_detections_are_named(t
     assert run() == 1
     assert seen == [(False, False, False)], "gate and approval are closed before the output can change"
     assert read("clip.manual.json")["approved"] is False
+
+
+@pytest.mark.parametrize("cpu, expected", [(None, (1, 1)), (4, (1, 1)), (8, (2, 2)), (12, (3, 4)), (64, (4, 4))])
+def test_worker_and_thread_counts_follow_the_processor_unless_configured(tmp_path, monkeypatch, cpu, expected):
+    monkeypatch.setattr("os.cpu_count", lambda: cpu)
+    config = tmp_path / "jo.toml"
+    for text in ("", "workers = 0\nx264_threads = 0\n"):
+        config.write_text(text, encoding="utf-8")
+        settings = load_settings(config)
+        assert (settings.workers, settings.x264_threads) == expected
+    config.write_text("workers = 7\nx264_threads = 9\n", encoding="utf-8")
+    assert (load_settings(config).workers, load_settings(config).x264_threads) == (7, 9)
+    config.write_text("workers = -1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="workers"):
+        load_settings(config)
+
+
+def test_style_is_checked_and_changing_it_renders_again_and_revokes_approval(tmp_path, monkeypatch):
+    config = tmp_path / "jo.toml"
+    config.write_text('style = "smear"', encoding="utf-8")
+    with pytest.raises(ValueError, match="style"):
+        load_settings(config)
+    config.write_text('style = "blur"', encoding="utf-8")
+    assert load_settings(config).style == "blur"
+
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"input")
+    out, model = tmp_path / "out", tmp_path / "model.onnx"
+    model.write_bytes(b"model")
+    renders = []
+    monkeypatch.setattr("jo.runner._probe", lambda *a, **k: ({"width": 16, "height": 16, "avg_frame_rate": "1/1"}, {}))
+    monkeypatch.setattr("jo.runner.detect_video", lambda *a, **k: {0: []})
+    monkeypatch.setattr("jo.runner.build_faces", lambda *a, **k: ({0: []}, []))
+    monkeypatch.setattr("jo.runner.run_pipeline", lambda _i, output, **k: renders.append(output.write_bytes(b"output")))
+    monkeypatch.setattr("jo.runner.write_report", lambda *a, **k: None)
+    read = lambda name: json.loads((out / name).read_text(encoding="utf-8"))
+
+    def run(**settings):
+        before = len(renders)
+        assert run_one(source, out_dir=out, work_dir=out / ".jo-work", settings=Settings(model=model, **settings)) == 0
+        return len(renders) - before
+
+    assert run() == 1
+    meta = read("clip.meta.json")
+    assert meta["render"] == {"blocks": 8, "codec": "libx264"}, "mosaic metadata is unchanged, so old outputs are reused"
+    (out / "clip.manual.json").write_text(json.dumps({"input_sha256": meta["input_sha256"], "faces_sha256": meta["faces_sha256"],
+                                                      "add": [], "remove": [], "approved": True}), encoding="utf-8")
+    assert run(style="mosaic") == 0 and read("STATUS.json")["releasable"] is True
+    assert run(style="blur") == 1
+    assert read("clip.meta.json")["render"] == {"blocks": 8, "codec": "libx264", "style": "blur"}
+    assert read("clip.manual.json")["approved"] is False and read("STATUS.json")["releasable"] is False
+    assert run(style="blur") == 0
+
+
+def test_render_segments_of_other_boxes_are_never_reused(tmp_path, monkeypatch):
+    from jo.metrics import Box
+    from jo.recheck import TrackedBox
+
+    source = tmp_path / "v.mp4"; source.write_bytes(b"video")
+    model = tmp_path / "model.onnx"; model.write_bytes(b"model")
+    monkeypatch.setattr("jo.runner.detect_video", lambda *a, **k: {0: []})
+    monkeypatch.setattr("jo.runner.build_faces", lambda *a, **k: ({0: [TrackedBox(Box(1, 1, 8, 8, .9), "detected", .9, 1)]}, []))
+    monkeypatch.setattr("jo.runner._probe", lambda *a, **k: ({"width": 16, "height": 16, "avg_frame_rate": "1/1"}, {}))
+    monkeypatch.setattr("jo.runner.write_report", lambda *a, **k: None)
+    used = []
+
+    def stopped(_source, _output, **kwargs):
+        used.append(kwargs["work_dir"])
+        raise RuntimeError("stopped part way")
+
+    monkeypatch.setattr("jo.runner.run_pipeline", stopped)
+    out = tmp_path / "out"
+
+    def render():
+        run_one(source, out_dir=out, work_dir=tmp_path / "work", settings=Settings(model=model))
+        return used[-1]
+
+    first = render()
+    assert render() == first, "the same boxes resume where they stopped"
+    faces = json.loads((out / "v.faces.json").read_text(encoding="utf-8"))
+    assert faces
+    from jo.runner import sha256
+    (out / "v.manual.json").write_text(json.dumps({"input_sha256": sha256(source), "faces_sha256": sha256(out / "v.faces.json"),
+                                                   "add": [{"from": 0, "to": 0, "box": [2, 2, 6, 6]}], "remove": [],
+                                                   "approved": False}), encoding="utf-8")
+    assert render() != first

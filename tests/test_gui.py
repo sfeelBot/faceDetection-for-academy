@@ -231,3 +231,38 @@ def test_approval_of_zero_boxes_needs_a_second_confirmation_and_ignores_unsaved_
     app.approve()
     assert started and load_settings(app.config).blocks == 8 and app.fields["blocks"].get() == "4"
     assert load_manual(window.out / "a.manual.json")["approved"] is True
+
+
+def test_counts_are_not_written_and_a_style_change_blocks_approval(window):
+    app = window.app
+    model = window.out.parent / "model.onnx"
+    model.write_bytes(b"model")
+    app.fields["model"].set(str(model))
+    assert "workers" not in app.fields and "x264_threads" not in app.fields
+    assert app._save_settings()
+    text = app.config.read_text(encoding="utf-8")
+    assert "workers" not in text and "x264_threads" not in text and load_settings(app.config).style == "mosaic"
+    window.open()
+    assert str(app.approve_button["state"]) == "normal"
+    app.fields["style"].set("블러")
+    app._save_and_reload()
+    assert load_settings(app.config).style == "blur"
+    assert str(app.approve_button["state"]) == "disabled" and "다시 렌더" in app.reason_label["text"]
+    assert app._write_applied_settings()
+    text = app.config.read_text(encoding="utf-8")
+    assert "workers" not in text and "x264_threads" not in text and load_settings(app.config).style == "blur"
+
+
+def test_review_lists_spans_in_time_order(window):
+    box = lambda score: [{"box": [20, 20, 40, 40], "source": "detected", "score": score, "track_id": 1}]
+    frames = {str(f): [] for f in range(200)}
+    frames["5"] = frames["6"] = box(.9)  # a count change, which the report would list after the low scores
+    for frame in range(150, 160):
+        frames[str(frame)] = box(.1)
+    path = window.out / "a.faces.json"
+    path.write_text(json.dumps(frames), encoding="utf-8")
+    window.meta.update(faces_sha256=sha256(path), frames=200)
+    (window.out / "a.meta.json").write_text(json.dumps(window.meta), encoding="utf-8")
+    assert window.open()
+    starts = [span["start"] for span in window.app.review["spans"]]
+    assert len(starts) > 1 and starts == sorted(starts)

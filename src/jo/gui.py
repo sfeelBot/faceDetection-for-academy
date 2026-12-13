@@ -20,7 +20,7 @@ from .cli import load_settings
 from .ffmpeg import resolve_tool
 from .metrics import Box, iou
 from .report import apply_corrections, corrections_sha, load_manual, suspect_spans
-from .runner import _load_json, _write_json_atomic, sha256
+from .runner import _load_json, _write_json_atomic, render_spec, sha256
 
 NEEDS_RENDER = "상자를 고쳤습니다. 다시 렌더해야 승인할 수 있습니다."
 WINDOW, PANEL, VIEWER, TIMELINE, TRACK, LINE = "#e6e6e6", "#fafafa", "#2b2b2b", "#1d3b31", "#142a23", "#c9c9c4"
@@ -28,6 +28,8 @@ PRIMARY, LOW, COUNT, CHECKED, ERROR, MANUAL = "#1d6b48", "#f2c200", "#7fc4ff", "
 REASONS = {"low_score": "낮은 점수", "count_change": "상자 수 변화"}
 NOTES = {"input_sha256_mismatch": "원본이 승인 때와 다름", "faces_sha256_mismatch": "검출 결과가 승인 때와 다름",
          "corrections_not_rendered": "바뀐 내용을 다시 렌더함. 다시 확인 필요", "no_detections": "검출 0건"}
+STYLE_NAMES = {"mosaic": "모자이크", "blur": "블러"}
+AUTOMATIC = ("workers", "x264_threads")  # chosen from the processor count; the window never writes them
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -234,8 +236,7 @@ class App:
             "detect_every": tk.StringVar(value=str(settings.detect_every)), "codec": tk.StringVar(value=settings.codec),
             "review_score": tk.StringVar(value=str(settings.review_score)),
             "review_ignore_edge": tk.BooleanVar(value=settings.review_ignore_edge),
-            "workers": tk.StringVar(value=str(settings.workers)),
-            "x264_threads": tk.StringVar(value=str(settings.x264_threads))}
+            "style": tk.StringVar(value=STYLE_NAMES[settings.style])}
         tab.columnconfigure(1, weight=1)
 
         def row(number, text, widget, **grid):
@@ -254,8 +255,11 @@ class App:
         row(4, "확인할 점수 기준", spin("review_score", .3, .8, .05))
         row(5, "화면 가장자리", ttk.Checkbutton(tab, text="가장자리 5% 안의 상자 수 변화는 무시",
                                           variable=self.fields["review_ignore_edge"]))
-        row(6, "검출 프로세스 수", spin("workers", 1, 32))
-        row(7, "x264 스레드 수", spin("x264_threads", 1, 64))
+        row(6, "가리는 방식", ttk.Combobox(tab, textvariable=self.fields["style"], values=tuple(STYLE_NAMES.values()),
+                                       state="readonly", width=14))
+        automatic = load_settings(None)
+        row(7, "병렬 처리", ttk.Label(tab, text=f"자동: 검출 프로세스 {automatic.workers}개, "
+                                               f"x264 스레드 {automatic.x264_threads}개"))
         self.save_button = self._primary(tab, "저장", self._save_and_reload)
         self.save_button.grid(row=8, column=1, sticky="w", pady=10)
         self.settings_note = ttk.Label(tab, text=note, wraplength=900)
@@ -270,7 +274,8 @@ class App:
         temporary = self.config.with_name("jo.toml.tmp")
         try:
             values = {key: variable.get() for key, variable in self.fields.items()}
-            for key in ("blocks", "detect_every", "workers", "x264_threads"):
+            values["style"] = next(key for key, name in STYLE_NAMES.items() if name == values["style"])
+            for key in ("blocks", "detect_every"):
                 values[key] = int(values[key])
             values["review_score"] = float(values["review_score"])
             if not .3 <= values["review_score"] <= .8:
@@ -423,7 +428,7 @@ class App:
 
     def _write_applied_settings(self):
         """Put the settings in use back into the file the child reads, ignoring unsaved edits in the form."""
-        values = asdict(self.settings)
+        values = {key: value for key, value in asdict(self.settings).items() if key not in AUTOMATIC}
         if values["model"] == load_settings(None).model:
             del values["model"]
         try:
@@ -670,6 +675,7 @@ class App:
             boxes = apply_corrections(faces, manual, count, width, height)
             spans = suspect_spans(faces, count, fps, meta.get("scene_breaks", []), width=width, height=height,
                                   score=self.settings.review_score, ignore_edge=self.settings.review_ignore_edge)
+            spans.sort(key=lambda span: (span["start"], span["end"]))  # reviewed front to back
         except (OSError, ValueError, KeyError, TypeError) as exc:
             messagebox.showerror("검수할 수 없음", f"{name}\n{exc}")
             return False
@@ -727,9 +733,8 @@ class App:
         self.span_title.configure(text=f"확인할 구간 {len(spans)}곳{none}")
         self.span_note.configure(text=f"점수 {self.settings.review_score} 미만이거나 앞 프레임과 상자 수가 다른 곳")
         reason = approval_reason(review["manual"], review["meta"], sum(done), len(spans))
-        render = {"blocks": self.settings.blocks, "codec": self.settings.codec}
-        if review["meta"].get("render") != render:
-            reason = "모자이크 설정이 바뀌었습니다. 다시 렌더해야 승인할 수 있습니다."
+        if review["meta"].get("render") != render_spec(self.settings):
+            reason = "가리는 설정이 바뀌었습니다. 다시 렌더해야 승인할 수 있습니다."
         if running:
             reason = "처리 중에는 검수할 수 없습니다."
         self.reason_label.configure(text=reason or "")
@@ -997,7 +1002,7 @@ class App:
         if not review or self.process or str(self.approve_button["state"]) == "disabled":
             return
         if (not any(review["faces"].values()) or not any(review["boxes"].values())) and not messagebox.askyesno(
-                "가리는 상자 없음", "이 영상에는 모자이크할 상자가 없습니다(검출 0건이거나 모두 지움).\n\n"
+                "가리는 상자 없음", "이 영상에는 가릴 상자가 없습니다(검출 0건이거나 모두 지움).\n\n"
                 "출력 영상 전체를 처음부터 끝까지 보았습니까? '예'를 누르면 승인합니다.", default="no"):
             return
         changed = {**review["manual"], "approved": True}

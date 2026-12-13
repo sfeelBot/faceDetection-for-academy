@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import tomllib
 from pathlib import Path
 
+from .mosaic import STYLES
 from .runner import Settings, batch
 
-_KEYS = {"model", "blocks", "codec", "workers", "x264_threads", "detect_every", "review_score", "review_ignore_edge"}
+_KEYS = {"model", "blocks", "codec", "workers", "x264_threads", "detect_every", "review_score", "review_ignore_edge", "style"}
 
 
 def load_settings(path: Path | None = None) -> Settings:
@@ -31,8 +33,9 @@ def load_settings(path: Path | None = None) -> Settings:
         model = (path.parent if "model" in values else root) / model  # the default is not config-relative
     blocks = values.get("blocks", 8)
     codec = values.get("codec", "libx264")
-    workers = values.get("workers", 3)
-    threads = values.get("x264_threads", 4)
+    workers = values.get("workers", 0)  # 0: choose from the processor count
+    threads = values.get("x264_threads", 0)
+    style = values.get("style", "mosaic")
     every = values.get("detect_every", 1)
     score = values.get("review_score", .5)
     ignore_edge = values.get("review_ignore_edge", True)
@@ -46,10 +49,15 @@ def load_settings(path: Path | None = None) -> Settings:
         raise ValueError("blocks must be an integer from 2 to 8")
     if codec not in {"libx264", "h264_nvenc"}:
         raise ValueError("codec must be libx264 or h264_nvenc")
-    if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in (workers, threads)):
-        raise ValueError("workers and x264_threads must be positive integers")
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in (workers, threads)):
+        raise ValueError("workers and x264_threads must be 0 (automatic) or positive integers")
+    if style not in STYLES:
+        raise ValueError("style must be mosaic or blur")
+    cpu = os.cpu_count() or 1
+    workers = workers or max(1, min(4, cpu // 4))
+    threads = threads or max(1, min(4, cpu // 3))
     return Settings(model=model.resolve(), blocks=blocks, codec=codec, workers=workers, x264_threads=threads, detect_every=every,
-                    review_score=score, review_ignore_edge=ignore_edge)
+                    review_score=score, review_ignore_edge=ignore_edge, style=style)
 
 
 def main(argv: list[str] | None = None) -> int:

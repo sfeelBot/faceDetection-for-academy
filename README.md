@@ -8,7 +8,7 @@ Windows 64비트용 실행 파일: https://github.com/sfeelBot/faceDetection-for
 
 1. ZIP 을 풀고 `faceDetection.exe` 를 실행합니다. 서명하지 않은 파일이라 SmartScreen 경고가 뜰 수 있습니다.
 2. FFmpeg 를 설치합니다: `winget install Gyan.FFmpeg`
-3. SCRFD 500m ONNX 모델을 직접 받아 `models\scrfd_500m.onnx` 에 둡니다. 모델은 배포하지 않으며 비상업 용도로만 쓸 수 있습니다.
+3. SCRFD 500m ONNX 모델을 직접 받아 `models\scrfd_500m.onnx` 에 둡니다. [buffalo_sc.zip](https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip) 안의 `det_500m.onnx` 를 `scrfd_500m.onnx` 로 이름을 바꾸면 됩니다(SHA-256 `5e4447f50245bbd7966bd6c0fa52938c61474a04ec7def48753668a9d8b4ea3a`). 모델은 배포하지 않으며 비상업 용도로만 쓸 수 있습니다.
 
 ## 동작 원리
 
@@ -46,13 +46,18 @@ python -m venv .venv          # Python 3.13
 ```toml
 model = "work/models/scrfd_500m.onnx"
 blocks = 8          # 얼굴당 최대 칸 수. 작을수록 강함
+style = "mosaic"    # 가리는 방식: mosaic(모자이크) 또는 blur(블러)
 codec = "libx264"   # 또는 h264_nvenc
-workers = 3         # 검출 프로세스 수
-x264_threads = 4
+workers = 0         # 검출 프로세스 수. 0이면 자동
+x264_threads = 0    # 인코더 스레드 수. 0이면 자동
 detect_every = 1    # 1~4. 2 이상이면 N프레임마다 검출(아래 주의)
 ```
 
-설정 파일의 키는 `model`, `blocks`(2~8), `codec`(`libx264` 또는 `h264_nvenc`), `workers`, `x264_threads`, `detect_every`, `review_score`, `review_ignore_edge`입니다. 상대 모델 경로는 설정 파일 기준입니다. 알 수 없는 키와 잘못된 값은 처리 전에 거부됩니다.
+설정 파일의 키는 `model`, `blocks`(2~8), `codec`(`libx264` 또는 `h264_nvenc`), `workers`, `x264_threads`, `detect_every`, `review_score`, `review_ignore_edge`, `style`(`mosaic` 또는 `blur`)입니다. 상대 모델 경로는 설정 파일 기준입니다. 알 수 없는 키와 잘못된 값은 처리 전에 거부됩니다.
+
+`workers`와 `x264_threads`는 적지 않거나 0이면 논리 CPU 수로 정합니다. 검출 프로세스는 CPU 수를 4로, x264 스레드는 3으로 나눈 값이며 각각 1~4개입니다(12개면 3과 4). 양수를 적으면 그 값을 씁니다.
+
+`style = "blur"`는 영역을 `blocks`칸 이하로 줄인 뒤 부드럽게 늘리고 가우시안 블러를 적용합니다. 원본 픽셀을 그대로 흐리는 것이 아니며, 강도는 모자이크와 같이 `blocks`로 조절합니다. 방식을 바꾸면 다시 렌더링하므로 다시 승인해야 합니다.
 
 출력 폴더에는 영상, `faces.json`, `meta.json`, 검수 보고서, `STATUS.json`이 생깁니다. 같은 설정과 해시가 확인된 완료 영상은 재사용하며, 보정 JSON의 `approved`만 바뀐 경우 렌더링하지 않고 상태만 갱신합니다. 보정 내용이 바뀌면 다시 렌더링합니다. 렌더링이 실행되면 `approved`는 `false`로 되돌아가므로, 새 출력을 확인한 뒤 다시 승인해야 합니다.
 
@@ -69,7 +74,7 @@ detect_every = 1    # 1~4. 2 이상이면 N프레임마다 검출(아래 주의)
 - **작업 목록**: 원본 폴더와 출력 폴더를 고르고 `처리 시작`을 누릅니다. `중단`하면 실행 중인 작업을 끝내고 작업 폴더에 남은 가리지 않은 배경 이미지를 지웁니다.
 - **검수**: 영상을 고르고 `검수하기`를 누릅니다. 구간을 확인하며 `확인하고 다음`을 누릅니다. `상자 추가`(화면에서 끌기)와 `상자 지우기`(상자 클릭)는 현재 프레임이 선택한 구간 안이면 구간 전체에, 밖이면 그 프레임부터 1초에 적용됩니다. 직접 그린 상자를 지우면 추가했던 범위 전체에서 없어집니다.
 - 상자를 고치면 `다시 렌더`한 뒤에 `승인`할 수 있습니다. 모든 구간을 확인해야 `승인`이 켜집니다.
-- **설정**: `%APPDATA%\faceDetection\jo.toml`에 저장합니다. 마지막에 고른 폴더는 같은 곳의 `gui.json`에 저장합니다.
+- **설정**: `가리는 방식`에서 모자이크(기본)나 블러를 고릅니다. 병렬 처리 개수는 자동이며 화면에 표시만 합니다. 설정은 `%APPDATA%\faceDetection\jo.toml`에 저장합니다. 마지막에 고른 폴더는 같은 곳의 `gui.json`에 저장합니다.
 
 실행 파일은 `requirements-build.txt`를 설치한 뒤 `packaging\build.ps1 -OutDir <폴더>`로 만듭니다. 모델 파일은 포함되지 않으므로 `faceDetection.exe` 옆의 `models\scrfd_500m.onnx`에 직접 둡니다. FFmpeg도 따로 설치해야 합니다.
 
