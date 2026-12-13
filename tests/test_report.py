@@ -12,25 +12,28 @@ def box(x1=10, y1=10, x2=30, y2=30, *, source="detected", score=.9, track_id=1):
     return {"box": [x1, y1, x2, y2], "source": source, "score": score, "track_id": track_id}
 
 
-def test_suspect_spans_classifies_merges_and_places_bottom_last():
-    faces = {
-        "0": [box(source="extended")],
-        "1": [box(source="held")],
-        "3": [box(score=.2)],
-        "4": [box(y1=900, y2=930, source="interpolated")],
-    }
-    spans = suspect_spans(faces, [], frame_count=6, fps=2)
-
-    assert any(set(("extended", "held")).issubset(span["reasons"]) for span in spans)
-    assert spans[-1]["bottom"] is True
-    assert spans[-1]["reasons"] == ["interpolated"]
+def spans_of(faces, frame_count, fps=1, **kwargs):
+    return suspect_spans(faces, frame_count, fps, width=1000, height=1000, **kwargs)
 
 
-def test_suspect_spans_only_reports_rejected_boxes_not_restored_boxes():
-    faces = {"2": [box()]}
-    rejected = [{"frame": 2, "track_id": 1, "box": [10, 10, 30, 30]}]
-    assert all("removed" not in span["reasons"] for span in suspect_spans(faces, rejected, 4, 2))
-    assert suspect_spans({}, rejected, 4, 2)[0]["reasons"] == ["removed"]
+def test_low_score_and_box_count_changes_are_the_only_reasons():
+    faces = {"0": [box(100, 100, 200, 200, score=.4)], "1": [box(100, 100, 200, 200, source="held", score=None)],
+             "100": [box(100, 100, 200, 200)]}
+    spans = spans_of(faces, 101)
+    assert [(s["start"], s["end"], s["reasons"]) for s in spans] == [
+        (0, 2, ["low_score", "count_change"]), (100, 100, ["count_change"])]
+    assert spans_of({"0": [box(100, 100, 200, 200, score=.4)]}, 1, score=.3) == []
+
+
+def test_count_change_of_a_box_at_the_frame_edge_can_be_ignored():
+    faces = {"1": [box(100, 960, 160, 1000)]}
+    assert spans_of(faces, 3) == []
+    assert spans_of(faces, 3, ignore_edge=False)[0]["reasons"] == ["count_change"]
+
+
+def test_a_scene_break_is_not_a_count_change():
+    faces = {"1": [box(100, 100, 200, 200)]}
+    assert spans_of(faces, 2, scene_breaks=[1]) == []
 
 
 def test_apply_corrections_validates_ranges_and_removes_by_iou():
@@ -65,13 +68,14 @@ def test_write_report_is_self_contained_and_escapes_video_name(tmp_path):
     assert "http://" not in html and "https://" not in html
     assert "clip&amp;.avi" in html
     assert "data:image/jpeg;base64," in html
+    assert "href='clip%26.avi'" in html
     assert '&quot;input_sha256&quot;: &quot;i&quot;' in html and '&quot;faces_sha256&quot;: &quot;f&quot;' in html
 
 
 def test_far_apart_events_at_one_place_stay_separate_spans():
-    faces = {"0": [box(source="held")], "20": [box(source="held")], "200": [box(source="held")]}
-    spans = suspect_spans(faces, [], frame_count=201, fps=1, scene_breaks=[1, 21])
-    assert sorted((s["start"], s["end"]) for s in spans) == [(0, 20), (200, 200)]
+    faces = {str(f): [box(100, 100, 200, 200, score=.2)] for f in (0, 20, 200)}
+    spans = [s for s in spans_of(faces, 201) if "low_score" in s["reasons"]]
+    assert sorted((s["start"], s["end"]) for s in spans) == [(0, 21), (200, 200)]
 
 
 def test_approval_needs_matching_hashes_and_a_prior_render_and_reuse_skips_detection(tmp_path, monkeypatch):

@@ -27,6 +27,8 @@ class Settings:
     workers: int = 3
     x264_threads: int = 4
     detect_every: int = 1
+    review_score: float = .5
+    review_ignore_edge: bool = True
 
 
 def sha256(path: Path) -> str:
@@ -176,7 +178,8 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
                         "render": {"blocks": settings.blocks, "codec": settings.codec}}
         _write_json_atomic(meta_path, current_meta)
         fps = current_meta["fps"]
-        spans = suspect_spans(corrected, rejected, frame_count, fps, scene_breaks)
+        spans = suspect_spans(corrected, frame_count, fps, scene_breaks, width=width, height=height,
+                              score=settings.review_score, ignore_edge=settings.review_ignore_edge)
         write_report(out_dir / f"{stem}.report.html", output, spans,
                      {"frames": frame_count, "boxes": sum(map(len, corrected.values())), "input_sha256": input_sha, "faces_sha256": faces_sha}, corrected)
         approved = manual.get("approved") is True

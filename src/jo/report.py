@@ -7,13 +7,14 @@ import html
 import json
 from pathlib import Path
 from typing import Mapping
+from urllib.parse import quote
 
 import cv2
 
 from .metrics import Box, iou
 from .mosaic import build_frame_boxes
 
-_REASONS = ("removed", "lost", "extended", "held", "interpolated", "low_score")
+_REASONS = ("low_score", "count_change")
 _ALLOWED_MANUAL = {"input_sha256", "faces_sha256", "add", "remove", "approved"}
 
 
@@ -85,21 +86,11 @@ def apply_corrections(faces: Mapping, manual: Mapping, frame_count: int, width: 
     return build_frame_boxes(cleaned, add, frame_count=frame_count, width=width, height=height)
 
 
-def _event_reason(item: Mapping) -> str | None:
-    source = item.get("source")
-    if source in {"extended", "held", "interpolated"}:
-        return source
-    if source in {"detected", "redetected"} and item.get("score") is not None and item["score"] < .5:
-        return "low_score"
-    return None
-
-
-def _merge(events: list[dict], *, fps: float, frame_count: int) -> list[dict]:
-    del fps, frame_count
+def _merge(events: list[dict]) -> list[dict]:
     result: list[dict] = []
     order = {reason: index for index, reason in enumerate(_REASONS)}
-    for event in sorted(events, key=lambda x: (x["start"], x["end"], order.get(x["reasons"][0], 99))):
-        match = next((span for span in result if span.get("bottom") == event.get("bottom") and event["start"] - span["end"] - 1 <= 30
+    for event in sorted(events, key=lambda x: (x["start"], x["end"], order[x["reasons"][0]])):
+        match = next((span for span in result if event["start"] - span["end"] - 1 <= 30
                       and iou(_as_box(span["box"]), _as_box(event["box"])) >= .1), None)
         if match:
             match["end"] = max(match["end"], event["end"])
@@ -108,35 +99,34 @@ def _merge(events: list[dict], *, fps: float, frame_count: int) -> list[dict]:
             match["reasons"] = sorted(set(match["reasons"] + event["reasons"]), key=order.get)
         else:
             result.append(event)
-    return sorted(result, key=lambda x: (bool(x.get("bottom")), order.get(x["reasons"][0], 99), -(x["end"] - x["start"] + 1), x["start"]))
+    return sorted(result, key=lambda x: (order[x["reasons"][0]], -(x["end"] - x["start"] + 1), x["start"]))
 
 
-def suspect_spans(faces: Mapping, rejected: list[Mapping], frame_count: int, fps: float, scene_breaks=()) -> list[dict]:
-    events = []
+def suspect_spans(faces: Mapping, frame_count: int, fps: float, scene_breaks=(), *, width: int, height: int,
+                  score: float = .5, ignore_edge: bool = True) -> list[dict]:
+    """Frames a person should look at: a weak detection, or a box count unlike the previous frame's."""
     by_frame = {int(frame): list(items) for frame, items in faces.items()}
-    for frame, items in by_frame.items():
-        for item in items:
-            reason = _event_reason(item)
-            if reason:
-                events.append({"start": frame, "end": frame, "reasons": [reason], "box": list(item["box"]),
-                               "bottom": item["box"][1] >= 900})
-    for item in rejected:
-        if not all(key in item for key in ("frame", "box")):
-            continue
-        frame, target = int(item["frame"]), _as_box(item["box"])
-        if not any(frame in by_frame and iou(_as_box(face["box"]), target) >= .1 for face in by_frame.get(frame, ())):
-            events.append({"start": frame, "end": frame, "reasons": ["removed"], "box": list(item["box"]), "bottom": target.y1 >= 900})
+    events = [{"start": frame, "end": frame, "reasons": ["low_score"], "box": list(item["box"])}
+              for frame, items in by_frame.items() for item in items
+              if item.get("source") in {"detected", "redetected"} and item.get("score") is not None and item["score"] < score]
+
+    def at_edge(box) -> bool:  # within 5% of a border, where heads move in and out of the picture
+        x1, y1, x2, y2 = box
+        return x1 < width * .05 or y1 < height * .05 or x2 > width * .95 or y2 > height * .95
+
     breaks = {int(value) for value in scene_breaks}
     for frame in range(1, frame_count):
-        if frame in breaks:
+        more, fewer = by_frame.get(frame, []), by_frame.get(frame - 1, [])
+        if frame in breaks or len(more) == len(fewer):
             continue
-        prior = [item for item in by_frame.get(frame - 1, ()) if item["box"][1] < 900]
-        for item in prior:
+        if len(more) < len(fewer):
+            more, fewer = fewer, more
+        for item in more:
             target = _as_box(item["box"])
-            if not any(iou(target, _as_box(current["box"])) >= .1 for current in by_frame.get(frame, ())):
+            if not (ignore_edge and at_edge(item["box"])) and not any(iou(target, _as_box(other["box"])) >= .1 for other in fewer):
                 end = min(frame_count - 1, frame + max(1, round(fps)) - 1)
-                events.append({"start": frame, "end": end, "reasons": ["lost"], "box": list(item["box"]), "bottom": False})
-    return _merge(events, fps=fps, frame_count=frame_count)
+                events.append({"start": frame, "end": end, "reasons": ["count_change"], "box": list(item["box"])})
+    return _merge(events)
 
 
 def _thumbnail(image, boxes: list[list[int]], frame_index: int) -> str:
@@ -192,6 +182,7 @@ def write_report(path: str | Path, video_path: str | Path, spans: list[dict], st
     stats_json = html.escape(json.dumps(dict(stats), ensure_ascii=False, sort_keys=True))
     lines = ["<!doctype html><meta charset='utf-8'><title>검수 보고서</title>",
              f"<h1>{safe_name}</h1>",
+             f"<p><a href='{quote(video_path.name)}'>전체 영상 보기</a></p>",
              "<p>한 번도 검출되지 않은 얼굴은 이 목록에 없을 수 있다. 승인 전에 출력 영상을 끝까지 볼 것.</p>",
              f"<pre>{stats_json}</pre>"]
     for card in cards:

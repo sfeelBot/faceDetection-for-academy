@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .runner import Settings, batch
 
-_KEYS = {"model", "blocks", "codec", "workers", "x264_threads", "detect_every"}
+_KEYS = {"model", "blocks", "codec", "workers", "x264_threads", "detect_every", "review_score", "review_ignore_edge"}
 
 
 def load_settings(path: Path | None = None) -> Settings:
@@ -31,6 +31,12 @@ def load_settings(path: Path | None = None) -> Settings:
     workers = values.get("workers", 3)
     threads = values.get("x264_threads", 4)
     every = values.get("detect_every", 1)
+    score = values.get("review_score", .5)
+    ignore_edge = values.get("review_ignore_edge", True)
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 1:
+        raise ValueError("review_score must be a number from 0 to 1")
+    if not isinstance(ignore_edge, bool):
+        raise ValueError("review_ignore_edge must be true or false")
     if isinstance(every, bool) or not isinstance(every, int) or not 1 <= every <= 4:
         raise ValueError("detect_every must be an integer from 1 to 4")
     if isinstance(blocks, bool) or not isinstance(blocks, int) or not 2 <= blocks <= 8:
@@ -39,7 +45,8 @@ def load_settings(path: Path | None = None) -> Settings:
         raise ValueError("codec must be libx264 or h264_nvenc")
     if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in (workers, threads)):
         raise ValueError("workers and x264_threads must be positive integers")
-    return Settings(model=model.resolve(), blocks=blocks, codec=codec, workers=workers, x264_threads=threads, detect_every=every)
+    return Settings(model=model.resolve(), blocks=blocks, codec=codec, workers=workers, x264_threads=threads, detect_every=every,
+                    review_score=score, review_ignore_edge=ignore_edge)
 
 
 def main(argv: list[str] | None = None) -> int:

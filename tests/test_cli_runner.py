@@ -212,3 +212,13 @@ def test_interrupted_or_failed_job_keeps_no_full_resolution_picture(tmp_path, mo
         except KeyboardInterrupt:
             pass
         assert kept[-1].is_dir() and not (kept[-1] / "background.npy").exists()
+
+
+def test_review_criteria_come_from_the_config(tmp_path):
+    config = tmp_path / "jo.toml"
+    config.write_text("review_score = 0.3\nreview_ignore_edge = false\n", encoding="utf-8")
+    settings = load_settings(config)
+    assert (settings.review_score, settings.review_ignore_edge) == (.3, False)
+    config.write_text("review_score = 2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="review_score"):
+        load_settings(config)
