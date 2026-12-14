@@ -1,4 +1,5 @@
 """The update script replaces the shipped files and nothing else."""
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,7 @@ def test_update_replaces_program_files_and_keeps_what_the_user_put_there(tmp_pat
     assert install(new, old).returncode == 0
     files = tree(old)
     assert files["faceDetection.exe"] == "v2 faceDetection.exe" and files["_internal/core.dll"].startswith("v2")
+    assert str(old) in (Path(os.environ["APPDATA"]) / "faceDetection" / "install.txt").read_text(encoding="utf-8-sig")
     assert "_internal/gone.dll" not in files and not list(old.glob(".old-*"))
     assert files["models/scrfd_500m.onnx"] == "v1 models/scrfd_500m.onnx"
     assert files["output/lesson.mp4"] == "v1 output/lesson.mp4" and files["note.txt"] == "v1 note.txt"

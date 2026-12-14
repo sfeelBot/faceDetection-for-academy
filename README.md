@@ -12,7 +12,7 @@ Windows 64비트용: https://github.com/sfeelBot/faceDetection-for-academy/relea
 
 FFmpeg 는 ZIP 에 들어 있습니다. **얼굴 검출 모델 파일 하나만** 직접 받아 넣으면 됩니다.
 
-1. 배포 페이지에서 `faceDetection-for-academy-…-win-x64.zip` 을 받아 압축을 풀고, 안의 `install.cmd` 를 실행해 설치할 폴더를 고릅니다.
+1. 배포 페이지에서 `faceDetection-for-academy-…-win-x64.zip` 을 받아 압축을 풀고, `faceDetection` 폴더 안의 `install.cmd` 를 실행해 설치할 폴더를 고릅니다.
 2. 모델을 받습니다: [buffalo_sc.zip](https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip) (InsightFace 공식 배포, 약 15MB). 압축을 풀고 `det_500m.onnx` 를 `scrfd_500m.onnx` 로 이름을 바꿉니다.
 3. 프로그램 폴더의 `models` 폴더에 넣습니다.
 
@@ -33,7 +33,7 @@ FFmpeg 는 ZIP 에 들어 있습니다. **얼굴 검출 모델 파일 하나만*
 
 ## 새 버전으로 바꾸기
 
-프로그램을 닫고, 새 ZIP 을 **다른 곳에** 푼 뒤 `install.cmd` 를 실행해 지금 쓰는 프로그램 폴더를 고릅니다. 이전 버전의 프로그램 파일(`faceDetection.exe`, `_internal`, `licenses`, `ffmpeg.exe`, `ffprobe.exe`)만 지우고 새로 넣습니다. `models` 폴더, 설정, 그 밖에 직접 둔 파일은 그대로입니다. 0.1.3 이하에서 올릴 때도 같습니다.
+프로그램을 닫고, 새 ZIP 을 **다른 곳에** 푼 뒤 `faceDetection` 폴더 안의 `install.cmd` 를 실행해 지금 쓰는 프로그램 폴더를 고릅니다. 한 번 설치하면 다음부터는 그 폴더가 미리 선택됩니다. 이전 버전의 프로그램 파일(`faceDetection.exe`, `_internal`, `licenses`, `ffmpeg.exe`, `ffprobe.exe`)만 지우고 새로 넣습니다. `models` 폴더, 설정, 그 밖에 직접 둔 파일은 그대로입니다. 0.1.3 이하에서 올릴 때도 같습니다.
 
 ## 문제가 생기면
 

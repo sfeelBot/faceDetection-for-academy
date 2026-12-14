@@ -6,11 +6,11 @@ from .applog import log
 
 ENV = "JO_PROGRESS"  # set by the window; a command line run prints no progress lines
 PREFIX = "@progress "
-# Share of one video's processing time taken by each stage: (from, to), from timed runs of 1 and 11 minutes.
-# The rest after "render" is joining and checking the output.
-# ponytail: fixed shares; learn them per computer if the estimate is too far off.
-STAGES = {"detect": (0, .30), "gray": (.30, .35), "background": (.35, .42), "evidence": (.42, .52),
-          "extend": (.52, .62), "render": (.62, .92)}
+# Share of one video's processing time taken by each stage: (from, to), from a timed run of an 11 minute video.
+# The rest after "render" is joining and checking the output. Fixed shares: a short video's second pass is
+# cheaper than this, so its estimate runs long at first.
+STAGES = {"detect": (0, .25), "gray": (.25, .29), "background": (.29, .32), "evidence": (.32, .55),
+          "extend": (.55, .70), "render": (.70, .94)}
 
 _stage, _printed = None, 0.0
 

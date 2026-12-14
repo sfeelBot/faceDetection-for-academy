@@ -21,7 +21,7 @@ def test_progress_lines_are_printed_only_for_the_window(monkeypatch, capsys):
     assert capsys.readouterr().out == ""
     monkeypatch.setenv(progress.ENV, "1")
     progress.report("render", 50, 100)
-    assert capsys.readouterr().out == "@progress render 0.7700\n"
+    assert capsys.readouterr().out == "@progress render 0.8200\n"
 
 
 def test_a_log_file_records_the_traceback_and_old_files_are_dropped(monkeypatch, tmp_path):

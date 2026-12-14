@@ -946,7 +946,7 @@ class App:
             self._stop_play()
             return
         started = time.perf_counter()
-        self._show(self.frame + 1)  # ponytail: no frame dropping, slow machines play below real speed
+        self._show(self.frame + 1)  # no frame dropping, slow machines play below real speed
         delay = 1000 / self.review["fps"] - (time.perf_counter() - started) * 1000
         self.play_job = self.root.after(max(1, int(delay)), self._tick)
 

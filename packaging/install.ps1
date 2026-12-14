@@ -21,12 +21,14 @@ function Rename-Whole([string]$from, [string]$to) {
     else { [IO.File]::Move($from, $to) }
 }
 
+$remember = Join-Path $env:APPDATA 'faceDetection\install.txt'
 if (-not (Test-Installed $source)) { Stop-Install '압축을 모두 푼 폴더에서 install.cmd 를 실행하세요.' }
 
 if (-not $Target) {
     $dialog = New-Object Windows.Forms.FolderBrowserDialog
     $dialog.Description = '이전 버전이 있으면 그 폴더를 고르세요. 처음이면 설치할 폴더를 고르세요.'
     $default = Join-Path $env:LOCALAPPDATA 'Programs\faceDetection'
+    if (Test-Path -LiteralPath $remember) { $default = (Get-Content -LiteralPath $remember -Encoding UTF8 -TotalCount 1) }
     if (Test-Installed $default) { $dialog.SelectedPath = $default }
     if ($dialog.ShowDialog() -ne 'OK') { exit 1 }
     $Target = $dialog.SelectedPath
@@ -85,6 +87,10 @@ try {
 }
 Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
 
+try {
+    New-Item -ItemType Directory -Force -Path (Split-Path $remember) | Out-Null
+    Set-Content -LiteralPath $remember -Value $Target -Encoding UTF8
+} catch { }  # only saves a click next time
 $next = if (Test-Path -LiteralPath "$Target\models\scrfd_500m.onnx") { '' }
         else { "`n`n모델 파일을 models 폴더에 scrfd_500m.onnx 이름으로 넣으세요." }
 Show-Note "설치했습니다.`n$Target\faceDetection.exe$next"
