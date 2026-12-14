@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import multiprocessing as mp
 import os
@@ -14,8 +15,20 @@ import cv2
 from .detectors import create_detector
 from .frames import probe_frames
 from .metrics import Box
+from .progress import report
 
 CHUNK_FRAMES = 1800
+_tick = None  # called once per detected frame
+
+
+def _count_into(counter) -> None:
+    """Pool initializer: workers count frames; only the parent can print to the window."""
+    global _tick
+
+    def tick():
+        with counter.get_lock():
+            counter.value += 1
+    _tick = tick
 
 
 def _row(frame: int, boxes: Iterable[Box]) -> dict:
@@ -98,6 +111,8 @@ def _detect_group(video: str, model: str, job_dir: str, chunks: list[tuple[int, 
                 # Skipped frames stay empty; tracking interpolates and the second pass re-checks them.
                 result[frame] = detector.detect(image) if frame % every == 0 else []
                 position += 1
+                if _tick:
+                    _tick()
             _write_detection_chunk(Path(job_dir), start, count, result)
     finally:
         capture.release()
@@ -121,11 +136,25 @@ def detect_video(video: str | Path, job_dir: str | Path, *, model: str | Path, w
         parts = min(workers, len(pending))
         groups = [pending[len(pending) * i // parts:len(pending) * (i + 1) // parts] for i in range(parts)]
         args = [(str(source), str(model), str(root), group, threads, every) for group in groups]
+        done = frame_count - sum(count for _, count in pending)  # chunks kept from a stopped run
+        report("detect", done, frame_count)
         if parts == 1:
-            _detect_group(*args[0])
+            global _tick
+            count = itertools.count(done + 1)
+            _tick = lambda: report("detect", next(count), frame_count)
+            try:
+                _detect_group(*args[0])
+            finally:
+                _tick = None
         else:
-            with mp.get_context("spawn").Pool(processes=parts) as pool:
-                pool.starmap(_detect_group, args)
+            context = mp.get_context("spawn")
+            counter = context.Value("L", 0)
+            with context.Pool(processes=parts, initializer=_count_into, initargs=(counter,)) as pool:
+                result = pool.starmap_async(_detect_group, args)
+                while not result.ready():
+                    result.wait(1)
+                    report("detect", done + counter.value, frame_count)
+                result.get()
     loaded = load_detection_chunks(root, frame_count)
     if loaded is None:
         raise RuntimeError("detection chunks failed validation")

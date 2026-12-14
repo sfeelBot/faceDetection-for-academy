@@ -11,11 +11,13 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from .applog import log as applog
 from .detect import detect_video
 from .faces import build_faces, faces_json
 from .ffmpeg import resolve_tool
 from .mosaic import apply_mosaic, build_frame_boxes, smooth_boxes
 from .pipeline import _probe, run_pipeline
+from .progress import report
 from .report import apply_corrections, corrections_sha, load_manual, suspect_spans, write_report
 
 
@@ -148,6 +150,9 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
         prepare_job(job, manifest)
         video, _audio = _probe(source)
         width, height = int(video["width"]), int(video["height"])
+        applog.info("video %s: %dx%d, fps %s, codec %s, %s s, %d bytes; %s", source.name, width, height,
+                    video.get("avg_frame_rate"), video.get("codec_name"), video.get("duration"),
+                    source.stat().st_size, settings)
         input_sha = manifest["input"]["sha256"]
         if manual_path.is_file():
             load_manual(manual_path)
@@ -185,7 +190,9 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
                 if stale.name != f"render-{render_key}":
                     shutil.rmtree(stale, ignore_errors=True)
             def process(index, frame):
-                return apply_mosaic(frame, by_frame.get(index, ()), max_grid=settings.blocks, style=settings.style)
+                image = apply_mosaic(frame, by_frame.get(index, ()), max_grid=settings.blocks, style=settings.style)
+                report("render", index + 1, frame_count)
+                return image
             # Close the release gate before the output can change, so a killed run cannot leave it open.
             _status(out_dir, source.name, status="rendering", releasable=False, reasons=[])
             if approved:  # an approval belongs to the output that existed when it was given
@@ -220,8 +227,11 @@ def run_one(input_path: Path, *, out_dir: Path, work_dir: Path, settings: Settin
         log.append({"stage": "complete", "status": "ok", "seconds": round(time.perf_counter() - started, 3)})
         _write_json_atomic(log_path, {"events": log})
         shutil.rmtree(job, ignore_errors=True)
+        applog.info("done %s in %.0f s: %d frames, %d spans", source.name, time.perf_counter() - started,
+                    frame_count, len(spans))
         return 0
     except Exception as exc:  # KeyboardInterrupt stops the whole batch
+        applog.exception("failed %s after %.0f s", source.name, time.perf_counter() - started)
         for part in out_dir.glob("*.part.mp4"): part.unlink(missing_ok=True)
         _status(out_dir, source.name, status="failed", releasable=False, reasons=[str(exc)])
         log.append({"stage": "failed", "status": "failed", "error": str(exc)})

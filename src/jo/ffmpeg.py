@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -9,6 +10,8 @@ from typing import Mapping, Sequence
 
 
 _ROOT = Path(__file__).resolve().parents[2]
+# The window has no console, so without this every ffmpeg call opens one for a moment.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def resolve_tool(name: str) -> str:

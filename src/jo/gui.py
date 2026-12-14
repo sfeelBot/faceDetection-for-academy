@@ -16,9 +16,11 @@ from tkinter import filedialog, font, messagebox, ttk
 
 import cv2
 
+from .applog import folder as log_folder, log, start as start_log
 from .cli import load_settings
-from .ffmpeg import resolve_tool
+from .ffmpeg import NO_WINDOW, resolve_tool
 from .metrics import Box, iou
+from .progress import ENV as PROGRESS_ENV, PREFIX as PROGRESS, STAGES, duration, remaining
 from .report import apply_corrections, corrections_sha, load_manual, suspect_spans
 from .runner import _load_json, _write_json_atomic, render_spec, sha256
 
@@ -30,7 +32,8 @@ NOTES = {"input_sha256_mismatch": "원본이 승인 때와 다름", "faces_sha25
          "corrections_not_rendered": "바뀐 내용을 다시 렌더함. 다시 확인 필요", "no_detections": "검출 0건"}
 STYLE_NAMES = {"mosaic": "모자이크", "blur": "블러"}
 AUTOMATIC = ("workers", "x264_threads")  # chosen from the processor count; the window never writes them
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+STAGE_NAMES = {"detect": "얼굴 검출", "gray": "2차 재검사", "background": "2차 재검사", "evidence": "2차 재검사",
+               "extend": "2차 재검사", "render": "렌더링"}
 
 
 # ---- pure logic ----
@@ -175,7 +178,7 @@ class App:
         root.minsize(1100, 700)
         root.configure(bg=WINDOW)
         root.protocol("WM_DELETE_WINDOW", self.close)
-        root.report_callback_exception = lambda kind, value, trace: messagebox.showerror("오류", f"{kind.__name__}: {value}")
+        root.report_callback_exception = self._unexpected
         self._style()
 
         saved = _load_json(self.home / "gui.json")
@@ -193,6 +196,17 @@ class App:
         self.refresh()
         self._show_review()
         root.after(200, self._check_tools)
+
+    def _unexpected(self, kind, value, trace):
+        log.error("window error", exc_info=(kind, value, trace))
+        messagebox.showerror("오류", f"{kind.__name__}: {value}\n\n자세한 내용은 로그에 남겼습니다.\n{log_folder()}")
+
+    def _open_logs(self):
+        try:
+            log_folder().mkdir(parents=True, exist_ok=True)
+            os.startfile(log_folder())
+        except OSError as exc:
+            messagebox.showerror("로그 폴더", f"{exc}\n\n{log_folder()}")
 
     def _style(self):
         style = ttk.Style(self.root)
@@ -265,6 +279,7 @@ class App:
         self.save_button.grid(row=8, column=1, sticky="w", pady=10)
         self.settings_note = ttk.Label(tab, text=note, wraplength=900)
         self.settings_note.grid(row=9, column=0, columnspan=3, sticky="w")
+        ttk.Button(tab, text="로그 폴더 열기", command=self._open_logs).grid(row=10, column=1, sticky="w", pady=(16, 0))
 
     def _pick_model(self):
         path = filedialog.askopenfilename(filetypes=[("ONNX 모델", "*.onnx"), ("모든 파일", "*.*")])
@@ -337,7 +352,7 @@ class App:
         self.open_button = ttk.Button(bar, text="검수하기", command=self._review_selected)
         for button in (self.start_button, self.stop_button, self.retry_button, self.open_button):
             button.pack(side="left", padx=(0, 6))
-        self.progress = ttk.Progressbar(bar, mode="indeterminate", length=220)
+        self.progress = ttk.Progressbar(bar, mode="determinate", maximum=1, length=220)
         self.progress_label = ttk.Label(bar)
         self.progress_label.pack(side="left")
         self.footer = ttk.Label(tab)
@@ -452,7 +467,7 @@ class App:
             self.tabs.select(self.settings_tab)
             messagebox.showerror("모델 파일 없음", f"모델 파일이 없습니다. 설정에서 고르세요.\n\n{self.settings.model}")
             return
-        environment = dict(os.environ)
+        environment = {**os.environ, PROGRESS_ENV: "1"}
         if not getattr(sys, "frozen", False):
             environment["PYTHONPATH"] = os.pathsep.join(
                 filter(None, [str(Path(__file__).resolve().parents[1]), environment.get("PYTHONPATH")]))
@@ -464,8 +479,10 @@ class App:
                 child_command(source, output, self.config), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", env=environment, creationflags=NO_WINDOW)
         except OSError as exc:
+            log.exception("could not start processing")
             messagebox.showerror("실행 실패", str(exc))
             return
+        log.info("processing %s -> %s, child pid %s", source, output, process.pid)
         self.process, self.run_folders, self.current, self.tail = process, (source, output), None, []
         self.lines = lines = queue.Queue()
 
@@ -476,7 +493,8 @@ class App:
 
         threading.Thread(target=pump, daemon=True).start()
         self.progress.pack(side="left", padx=8, before=self.progress_label)
-        self.progress.start(12)
+        self.progress.configure(value=0)
+        self.batch, self.since = "", None
         self.progress_label.configure(text="시작하는 중")
         self.refresh()
         self._show_review()
@@ -490,20 +508,48 @@ class App:
             if isinstance(item, int):
                 self._finish(item)
                 return
+            if item.startswith(PROGRESS):
+                self._show_progress(item)
+                continue
             self.tail = [*self.tail[-200:], item]
             match = re.match(r"\[(\d+)/(\d+)\] (.+)", item)
             if match:
                 self.current = match[3]
-                self.progress_label.configure(text=f"[{match[1]}/{match[2]}] {match[3]}")
+                self.batch, self.since = f"[{match[1]}/{match[2]}]", None
+                self.progress.configure(value=0)
+                self.progress_label.configure(text=f"{self.batch} 준비 중 · {match[3]}")
                 self.refresh()
         self.root.after(100, self._poll, lines)
+
+    def _show_progress(self, line):
+        """`@progress <stage> <fraction of this video>` from the child."""
+        try:
+            _, stage, value = line.split()
+            stage, fraction = STAGE_NAMES[stage], float(value)
+        except (ValueError, KeyError):
+            return
+        now = time.monotonic()
+        if self.since is None:
+            self.since = (now, fraction)
+        left = remaining(*self.since, now, fraction)
+        if fraction >= STAGES["render"][1]:
+            stage, estimate = "마무리 중", ""
+        else:
+            estimate = " · 남은 시간 계산 중" if left is None else f" · 이 영상 약 {duration(left)} 남음"
+        self.progress.configure(value=fraction)
+        self.progress_label.configure(text=f"{self.batch} {int(fraction * 100)}%{estimate} · {stage} · {self.current or ''}")
 
     def _finish(self, code):
         output = self.run_folders[1]
         self.process = self.lines = self.current = None
-        self.progress.stop()
         self.progress.pack_forget()
         stopped = code is None
+        if stopped:
+            log.warning("processing stopped by the user")
+        elif code:
+            log.error("processing ended with exit code %s; last output:\n%s", code, "\n".join(self.tail[-40:]))
+        else:
+            log.info("processing finished")
         self.progress_label.configure(text="중단했습니다." if stopped else "처리가 끝났습니다.")
         self.refresh()
         if self.review:
@@ -1014,7 +1060,13 @@ class App:
 
 
 def run() -> int:
-    root = tk.Tk()
-    App(root)
-    root.mainloop()
+    start_log("gui")
+    try:
+        root = tk.Tk()
+        App(root)
+        root.mainloop()
+    except Exception:
+        log.exception("window stopped")
+        raise
+    log.info("window closed")
     return 0

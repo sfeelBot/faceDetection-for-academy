@@ -17,6 +17,7 @@ New-Item -ItemType Directory -Force "$OutDir\dist\faceDetection\models" | Out-Nu
 
 $app = Join-Path $OutDir "dist\faceDetection"
 Set-Content -Encoding UTF8 (Join-Path $app "models\put scrfd_500m.onnx here.txt") "See README or the manual: https://github.com/sfeelBot/faceDetection-for-academy#readme"
+Copy-Item "$PSScriptRoot\install.cmd", "$PSScriptRoot\install.ps1" $app
 if ($FFmpeg) {  # a gyan.dev build folder: bin\, LICENSE, README.txt
     Copy-Item "$FFmpeg\bin\ffmpeg.exe", "$FFmpeg\bin\ffprobe.exe" $app
     New-Item -ItemType Directory -Force (Join-Path $app "licenses\ffmpeg") | Out-Null

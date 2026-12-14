@@ -7,6 +7,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+from .applog import log, start as start_log
 from .mosaic import STYLES
 from .runner import Settings, batch
 
@@ -74,9 +75,17 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(onnxruntime, "disable_telemetry_events"):
         onnxruntime.disable_telemetry_events()
     onnxruntime.set_default_logger_severity(3)  # the model warns about output shapes on every crop
+    start_log("run")
     try:
+        log.info("blur %s -> %s", args.input, args.output)
         settings = load_settings(args.config)
-        return batch(args.input, args.output, settings=settings, redetect=args.redetect)
+        code = batch(args.input, args.output, settings=settings, redetect=args.redetect)
+        log.info("finished, exit code %d", code)
+        return code
     except (OSError, ValueError, FileNotFoundError) as exc:
+        log.exception("stopped")
         parser.error(str(exc))
+    except BaseException:
+        log.exception("stopped")
+        raise
     return 2

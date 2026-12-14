@@ -10,6 +10,7 @@ import numpy as np
 
 from .detectors import create_detector
 from .metrics import Box, iou
+from .progress import report
 from .recheck import (background_median, cache_key, cap_hold, chain, close_gaps,
                       c3_features, deficiency_requests, crop_box, recheck_frames,
                       restore_crop_box, scene_segments, uncovered_runs, TrackedBox)
@@ -26,6 +27,7 @@ def _scan_gray(video: Path):
         raise RuntimeError(f"cannot open video: {video}")
     fps, width, height = (float(capture.get(cv2.CAP_PROP_FPS)), int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)))
     frames, breaks, previous, index = {}, [], None, 0
+    total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
     try:
         while True:
             ok, image = capture.read()
@@ -35,6 +37,7 @@ def _scan_gray(video: Path):
             if previous is not None and float(cv2.absdiff(gray, previous).mean()) > 30:
                 breaks.append(index)
             frames[index], previous, index = gray, gray, index + 1
+            report("gray", index, total)
     finally:
         capture.release()
     return frames, breaks, fps, width, height
@@ -106,6 +109,7 @@ def _evidence(video, detections, tracked, breaks, width, height, job_dir: Path, 
                 if not ok: break
                 if index in picks: full_gray[index] = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
                 index += 1
+                report("background", index, picks[-1] + 1)
         finally: capture.release()
         background = background_median(full_gray, detections, picks)
     if not background_path.is_file(): _save_atomic(background_path, lambda part: np.save(part, background))
@@ -128,6 +132,8 @@ def _evidence(video, detections, tracked, breaks, width, height, job_dir: Path, 
             with store.open("a", encoding="utf-8") as stream:
                 stream.write("\n")
     capture = cv2.VideoCapture(str(video)); index = 0
+    # A crop detection costs about eight decoded frames; the estimate needs both.
+    handled, work = 0, count + 8 * sum(key not in done for keys in requests.values() for key in keys)
     try:
         with store.open("a", encoding="utf-8") as stream:
             while index < count:
@@ -142,7 +148,9 @@ def _evidence(video, detections, tracked, breaks, width, height, job_dir: Path, 
                     row = {"key": key, "F": {str(delta): c3_features(image, box, background, delta).chalk_ratio for delta in EVIDENCE_DELTAS},
                            "boxes": [[x.x1, x.y1, x.x2, x.y2, x.score] for x in found]}
                     stream.write(json.dumps(row, separators=(",", ":")) + "\n"); done[key] = row
+                    handled += 1
                 index += 1
+                report("evidence", index + 8 * handled, work)
     finally: capture.release()
     return {k: {"F": {int(n): v for n, v in r["F"].items()}, "boxes": [Box(*b) for b in r["boxes"]]} for k, r in done.items()}, background
 
@@ -173,6 +181,7 @@ def extend(video: Path, final, count, segments, detector, background, *, delta=D
                 for n, (_, frames, area) in enumerate(walks):
                     if position in frames: images[n][position] = image[area.y0:area.y1, area.x0:area.x1].copy()
                 position += 1
+                report("extend", position, count)
             for n, (seed, frames, area) in enumerate(walks):
                 def detect(frame, previous):
                     image = images[n].get(frame)

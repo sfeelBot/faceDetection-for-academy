@@ -15,7 +15,7 @@ from typing import Callable
 
 import numpy as np
 
-from .ffmpeg import is_vfr, resolve_tool
+from .ffmpeg import NO_WINDOW, is_vfr, resolve_tool
 from .frames import FrameInfo, probe_frames
 
 
@@ -40,7 +40,8 @@ class PipelineResult:
 
 def _run_checked(command: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                                creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired as exc:
         raise PipelineError(f"command timed out: {' '.join(command[:3])}") from exc
     if result.returncode != 0:
@@ -136,7 +137,8 @@ def _encode_segment(
     command = _encoder_command(encoder, width, height, fps, x264_threads, count=count)
     command += ["-pix_fmt", "yuv420p", "-video_track_timescale", "60000", str(destination)]
     stderr: list[str] = []
-    encoder_proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    encoder_proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    creationflags=NO_WINDOW)
     stderr_thread = threading.Thread(target=_drain, args=(encoder_proc.stderr, stderr), daemon=True)
     stderr_thread.start()
     frame_size = width * height * 3
@@ -183,7 +185,8 @@ def _segment_valid(path: Path, marker: Path, expected: int, width: int, height: 
         if len(frames) != expected:
             return False
         check = subprocess.run([resolve_tool("ffmpeg"), "-v", "error", "-i", str(path), "-f", "null", "-"],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                               creationflags=NO_WINDOW)
         return check.returncode == 0
     except TimeoutError as exc:
         raise PipelineError("ffprobe timed out while validating segment") from exc
@@ -252,7 +255,8 @@ def run_pipeline(
     try:
         decoder_command = [resolve_tool("ffmpeg"), "-loglevel", "error", "-i", str(source), "-map", "0:v:0",
                            "-f", "rawvideo", "-pix_fmt", "bgr24", "-fps_mode", "passthrough", "pipe:1"]
-        decoder = subprocess.Popen(decoder_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        decoder = subprocess.Popen(decoder_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   creationflags=NO_WINDOW)
         threading.Thread(target=_drain, args=(decoder.stderr, decoder_stderr), daemon=True).start()
         for start in range(0, len(source_frames), segment_frames):
             count = min(segment_frames, len(source_frames) - start)
@@ -310,7 +314,8 @@ def run_pipeline(
         part.unlink(missing_ok=True)
         raise PipelineError("output PTS differs from normalized input by more than 1ms")
     verify = subprocess.run([resolve_tool("ffmpeg"), "-v", "error", "-i", str(part), "-f", "null", "-"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           creationflags=NO_WINDOW)
     if verify.returncode != 0 or part.stat().st_size == 0:
         part.unlink(missing_ok=True)
         raise PipelineError(f"final output verification failed: {verify.stderr[-4000:]}")
